@@ -61,7 +61,7 @@ async function signed({ email = 'owner@example.com', issuer = 'https://lig-test.
   return jwt.sign(algorithm === 'HS256' ? new Uint8Array(32).fill(9) : privateKey);
 }
 const token = await signed();
-async function call({ method = 'GET', path = '/api/state', body, origin, headers = {}, token: credential = token, runtime = env, hostname = 'lig.example.com', context = {}, clientVersion = 'qc-records-v5' } = {}) {
+async function call({ method = 'GET', path = '/api/state', body, origin, headers = {}, token: credential = token, runtime = env, hostname = 'lig.example.com', context = {}, clientVersion = C.CLIENT_VERSION } = {}) {
   const requestHeaders = new Headers(headers);
   if (method === 'POST' && path === '/api/state' && clientVersion !== null) requestHeaders.set('X-LIG-Client-Version', clientVersion);
   if (credential !== null) requestHeaders.set('CF-Access-Jwt-Assertion', credential);
@@ -98,7 +98,7 @@ assert.equal(assetRequests, 1); assert.equal(jwksFactories, 1);
 
 // Empty state is distinct from a saved empty notebook. Every SQL value is bound.
 assert.deepEqual((await call()).data, { state: null, revision: 0 });
-for (const clientVersion of [null, 'old-ui', 'trash-v1']) {
+for (const clientVersion of [null, 'old-ui', 'trash-v1', 'qc-records-v5', 'record-folders-v7']) {
   const outdated = await call({ method: 'POST', body: { state, expectedRevision: 0 }, clientVersion });
   assert.equal(outdated.status, 426); assert.equal(outdated.data.code, 'CLIENT_UPDATE_REQUIRED'); assert.match(outdated.data.error, /备份.*刷新/);
 }
@@ -128,13 +128,34 @@ assert.deepEqual((await call({ token: otherOwner })).data, { state: null, revisi
 
 // Custom IDs and a library-only notebook survive the real API and SQLite path.
 const libraryLens=C.validateLens({id:'L-integration',name:'测试镜头',focalLengthMM:100});
-const customGroup=C.createGroup({id:'PI-20261031-A',powerMode:'percent',power:3,arrayPercent:90,speed:100,frequency:726.314,spacing:25,lens:libraryLens},[]);
+const customGroup=C.createGroup({id:'PI-20261031-A',powerMode:'percent',power:3,arrayPercent:90,speed:100,frequency:802.618,spacing:25,lens:libraryLens},[]);
 const customState=C.validateState({version:3,groups:[customGroup],selectedId:customGroup.id,lenses:[libraryLens]});
 assert.equal((await call({method:'POST',token:otherOwner,body:{state:customState,expectedRevision:0}})).status,200);
 assert.deepEqual((await call({token:otherOwner})).data.state,customState);
 const libraryOnly=C.validateState({version:3,groups:[],selectedId:'',lenses:[{...libraryLens,focalLengthMM:200}]});
 assert.equal((await call({method:'POST',token:otherOwner,body:{state:libraryOnly,expectedRevision:1}})).status,200);
 assert.deepEqual((await call({token:otherOwner})).data.state,libraryOnly);
+
+// v7 data survives loaded-v8 one-field edits, stale v7 writes and a rejected v8 write.
+const folderDB=new SQLiteD1(), folderRuntime={...env,DB:folderDB};
+const oldV7Folder=C.validateState({version:3,selectedId:'PRESERVE-7',folders:[{id:'room',name:'合成收藏夹'}],groups:[
+  C.createGroup({id:'PRESERVE-7',powerMode:'watts',power:.5,measuredPowerW:.501,speed:40,frequency:400,spacing:20,
+    folderId:'room',processOutcome:'pi-damaged',processNote:'损伤原始说明',electricalCount:1,readingsPerSample:5,characterizationCount:0},[])
+]});
+oldV7Folder.groups[0].electrical[0].values=['10','11','12','13','14'];
+assert.equal((await call({method:'POST',runtime:folderRuntime,body:{state:oldV7Folder,expectedRevision:0}})).status,200);
+const loadedV7=await call({runtime:folderRuntime});
+assert.deepEqual(loadedV7.data.state,oldV7Folder);
+const changedV8=structuredClone(loadedV7.data.state);changedV8.groups[0].notes='只改一处';
+const rejectedV7=await call({method:'POST',runtime:folderRuntime,body:{state:changedV8,expectedRevision:1},clientVersion:'record-folders-v7'});
+assert.equal(rejectedV7.status,426);
+assert.deepEqual((await call({runtime:folderRuntime})).data,loadedV7.data);
+assert.equal((await call({method:'POST',runtime:folderRuntime,body:{state:changedV8,expectedRevision:1}})).status,200);
+assert.deepEqual((await call({runtime:folderRuntime})).data.state,changedV8);
+const invalidFolder=structuredClone(changedV8);invalidFolder.folders=[];
+assert.equal((await call({method:'POST',runtime:folderRuntime,body:{state:invalidFolder,expectedRevision:2}})).status,422);
+assert.deepEqual((await call({runtime:folderRuntime})).data.state,changedV8);
+folderDB.sql.close();
 
 // CSRF, malformed requests, unknown routes, schema and revision checks cannot write.
 for (const origin of ['https://evil.example', 'null', null]) assert.equal((await call({ method: 'POST', origin, body: { state, expectedRevision: 3 } })).status, 403);

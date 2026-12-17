@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');require('./shared/core.js');const C=globalThis.LIGCore;
-const fields={powerMode:'percent',power:1,arrayPercent:100,measuredPowerW:.0524,speed:5,frequency:726.314,spacing:25,electricalCount:3,characterizationCount:1,readingsPerSample:5,measurementLayout:'sample-repeats-v4'};
+const fields={powerMode:'percent',power:1,arrayPercent:100,measuredPowerW:.0385,speed:5,frequency:802.618,spacing:25,electricalCount:3,characterizationCount:1,readingsPerSample:5,measurementLayout:'sample-repeats-v4'};
 const failed=C.createGroup({...fields,id:'FAIL-01'},[]);failed.electrical.forEach((s,i)=>{s.status=['open','overrange','failed'][i];s.note=['未检出导通','仪器显示OL','可见烧穿'][i];});
 assert.throws(()=>C.exportMeanCSV({groups:[failed]}),/没有可导出/);
 const csv=C.exportMeanCSV({groups:[failed]},{includeOutcome:true,spacingUnit:'mm'});

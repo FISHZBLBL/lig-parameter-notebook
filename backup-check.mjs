@@ -13,12 +13,15 @@ class D1{
 const source=new D1('./migrations/0001_notebook.sql'),backup=new D1('./backup-migrations/0001_backups.sql');
 const env={DB:source,BACKUP_DB:backup,DEV_USER_ID:'backup-owner'},owner='dev:backup-owner',worker=createWorker();
 async function call(path='/api/backups',method='GET',body,runtime=env,origin='http://localhost'){
-  const response=await worker.fetch(new Request('http://localhost'+path,{method,headers:{Origin:origin,'Content-Type':'application/json','X-LIG-Client-Version':'qc-records-v5'},...(body!==undefined?{body:JSON.stringify(body)}:{})}),runtime);
+  const response=await worker.fetch(new Request('http://localhost'+path,{method,headers:{Origin:origin,'Content-Type':'application/json','X-LIG-Client-Version':C.CLIENT_VERSION},...(body!==undefined?{body:JSON.stringify(body)}:{})}),runtime);
   return {response,status:response.status,text:await response.text()};
 }
 const group=C.createGroup({id:'TEST-BACKUP',powerMode:'percent',power:3,arrayPercent:100,speed:5,frequency:800,spacing:10,electricalCount:3,characterizationCount:1,readingsPerSample:5,measurementLayout:'sample-repeats-v4',notes:'保留中文😀原始数据'},[]);
-group.electrical[0].values=['201.11','202.23','203.37','204.41','205.59'];
-const state=C.createQCRun(C.addQCReference({version:3,groups:[group],selectedId:group.id,lenses:[],qcReferences:[]},group.id),'QC-1',{date:'2026-11-01'});
+group.electrical[0].values=['121.35','122.90','122.44','121.66','123.42'];
+const outcome=C.createGroup({id:'TEST-OUTCOME',powerMode:'watts',power:.5,speed:40,frequency:400,spacing:20,
+  folderId:'spot',processOutcome:'not-processed',processNote:'保留原说明',electricalCount:1,readingsPerSample:5,characterizationCount:0},[]);
+const state=C.createQCRun(C.addQCReference({version:3,groups:[group,outcome],selectedId:group.id,lenses:[],qcReferences:[],
+  folders:[{id:'spot',name:'历史收藏夹'}]},group.id),'QC-1',{date:'2026-11-01'});
 assert.equal((await call('/api/state','POST',{state,expectedRevision:0})).status,200);
 assert.deepEqual((await listBackups(env,owner)).backups,[]);
 const first=await createBackup(env,owner,{time:Date.parse('2026-11-01T00:00:00Z'),initial:true});

@@ -40,7 +40,7 @@ const env = {
   SETUP_TOKEN_SHA256: await tokenHash(setupToken), SETUP_TOKEN_EXPIRES_AT: String(Math.floor(clock / 1000) + 600),
   ASSETS: { async fetch() { assetCalls++; return new Response('<html>private experiment table</html>', { headers: { 'Content-Type': 'text/html' } }); } }
 };
-async function call({ path = '/auth/status', method = 'GET', body, cookie, origin, headers = {}, runtime = env, base = 'https://lig.example.com', ip = '203.0.113.1', clientVersion = 'qc-records-v5' } = {}) {
+async function call({ path = '/auth/status', method = 'GET', body, cookie, origin, headers = {}, runtime = env, base = 'https://lig.example.com', ip = '203.0.113.1', clientVersion = C.CLIENT_VERSION } = {}) {
   const requestHeaders = new Headers(headers);
   if (method === 'POST' && path === '/api/state' && clientVersion !== null) requestHeaders.set('X-LIG-Client-Version', clientVersion);
   if (cookie) requestHeaders.set('Cookie', cookie);
@@ -63,6 +63,26 @@ assert.equal((await call({ base: 'http://lig.example.com' })).status, 403);
 assert.deepEqual((await call()).data, { initialized: false, authenticated: false });
 assert.equal((await call({ path: '/' })).status, 200); assert.equal(assetCalls, 0);
 assert.equal((await call({ path: '/api/state' })).status, 401);
+{
+  const pngPath='/lig-mark-20261216-180.png';
+  const observed=[];
+  const runtime={...env, ASSETS:{async fetch(req){observed.push(req);return new Response('png mock',{headers:{'Content-Type':'image/png'}});}}};
+  const req=(path,method='GET')=>worker.fetch(new Request('https://lig.example.com'+path,{method,headers:{Cookie:'__Host-lig-session=not-forwarded'}}),runtime,{});
+  for (const path of [pngPath,'/lig-mark-20261216-32.png']) {
+    const image=await req(path+'?v=iphone');
+    assert.equal(image.status,200); assert.equal(image.headers.get('Content-Type'),'image/png');
+    assert.equal(await image.text(),'png mock');
+  }
+  const head=await req(pngPath,'HEAD');assert.equal(head.status,200);assert.equal(await head.text(),'');
+  assert.deepEqual(observed.map(request=>[new URL(request.url).search,request.headers.has('Cookie')]),[['',false],['',false],['',false]]);
+  for (const path of ['/api/state','/api/backups','/lig.webmanifest','/lig-mark-20261216-512.png',pngPath+'/extra']) {
+    assert.equal((await req(path)).status,401);
+  }
+  assert.equal((await req(pngPath,'POST')).status,401);
+  assert.equal(observed.length,3);
+  assert.equal((await worker.fetch(new Request('https://lig.example.com'+pngPath),{...env,ASSETS:{async fetch(){return new Response('<html>fallback</html>',{headers:{'Content-Type':'text/html'}});}}},{})).status,404,'HTML asset fallback must not be served');
+  assert.match((await call({path:'/'})).text,/<link rel="apple-touch-icon" sizes="180x180" href="\/lig-mark-20261216-180\.png">/);
+}
 assert.equal((await setup('not-a-setup-token')).status, 401);
 assert.equal((await setup(setupToken, { runtime: { ...env, SETUP_TOKEN_EXPIRES_AT: String(Math.floor(clock / 1000) - 1) } })).status, 410);
 assert.equal(db.sql.prepare('SELECT count(*) AS n FROM lig_auth_owner').get().n, 0);
